@@ -723,7 +723,25 @@ version you are about to publish.
                pulled in to satisfy an import is never republished: replacing it
                because something else mentions it is not what was asked.
 
-  -source      write [source] (repository, path, commit) into the uploaded
+  -max-deposit AMOUNT, or PATH=AMOUNT
+               the storage-deposit ceiling, overriding the size rule. Amounts
+               read as ugnot, or 15gnot. Repeatable; PATH may be the canonical
+               path or the upload path, and wins over a bare AMOUNT.
+
+               The default is 4x the source lock for a pure package, floor
+               5 GNOT, and 20x for a realm, floor 50 GNOT: a realm's init()
+               writes state its source size cannot predict. Only what is
+               actually stored is locked, so headroom costs nothing. On a chain
+               that parks submissions the ceiling is fixed at submit, and an
+               enable whose init() needs more is refused every time.
+
+  -repark      submit again a package this key PARKED with a ceiling below the
+               one this run offers. The chain replaces a parked submission from
+               the same creator in place, no withdraw needed; another creator's
+               is refused, and anything live is never touched. Read from
+               vm/qpkgmeta_json, which is what reports the parked ceiling.
+
+  -source     write [source] (repository, path, commit) into the uploaded
                gnomod.toml, never into the working tree. On by default; only a
                repository GitHub says is public is named, unless the file
                declares [source] itself. -source=false to send the file as is.
@@ -793,6 +811,8 @@ version you are about to publish.
 				fs.Bool("skip-blocked", false, "publish what can go up, leaving out blocked packages and everything importing them; exits 3")
 				fs.Int("min-gas", 0, "gas_wanted at least this per package: a figure measured on a testnet, for an init() the size estimate cannot see")
 				fs.Bool("republish", false, "also replace a live package whose source has changed, when the chain's copy is private")
+				fs.Var(&depositFlag{}, "max-deposit", "storage-deposit ceiling: 15gnot for every package, or path=15gnot for one; repeatable")
+				fs.Bool("repark", false, "submit again a package this key parked with a deposit ceiling below what this run offers")
 				fs.Bool("republish-docs", false, "with -republish, include a package whose only changes are .md files")
 				fs.Bool("source", true, "write [source] (repository, path, commit) into the uploaded gnomod.toml; never into the working tree")
 				fs.String("path", "auto", "where packages go on this chain: auto, canonical or address")

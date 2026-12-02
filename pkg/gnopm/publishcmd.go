@@ -26,6 +26,15 @@ type plan struct {
 	// republish marks a package already live that -republish will send again.
 	// It is otherwise an ordinary entry: same payload, same gas, same batching.
 	republish bool
+	// repark marks a package already parked by this signer, with a deposit
+	// ceiling below what this run offers, that -repark will submit again. The
+	// keeper replaces a same-submitter parked blob: see reparkDecision.
+	repark bool
+	// reparkWhy is the one-line reason for the report, either way.
+	reparkWhy string
+	// deposit is the max_deposit this package is sent with. Zero means the
+	// size rule, which is what a plan built outside cmdPublish gets.
+	deposit int64
 	// changed names the files that differ from the chain's copy, set only for
 	// a republish, so the report can say what the redeploy is actually for.
 	changed []string
@@ -75,7 +84,15 @@ func publishes(pl plan) bool {
 	if len(pl.missing) > 0 {
 		return false
 	}
-	return pl.state == StateAbsent || pl.republish
+	return pl.state == StateAbsent || pl.republish || pl.repark
+}
+
+// depositCeiling is the max_deposit this plan is sent with.
+func (pl plan) depositCeiling() int64 {
+	if pl.deposit > 0 {
+		return pl.deposit
+	}
+	return DepositFor(pl.upload, pl.bytes)
 }
 
 func cmdPublish(e *Env, fs *flag.FlagSet, args []string) error {
@@ -276,6 +293,7 @@ func cmdPublish(e *Env, fs *flag.FlagSet, args []string) error {
 	}
 
 	haveInert := probe.CanPark()
+	deposits, _ := fs.Lookup("max-deposit").Value.(*depositFlag)
 	sources := newSourceResolver(e, !flagBool(fs, "source"))
 	var plans []plan
 	for _, p := range ordered {
@@ -292,6 +310,7 @@ func cmdPublish(e *Env, fs *flag.FlagSet, args []string) error {
 		if err := pl.prepareUpload(e.Root, sources, pinnedAt(pin, pinned), paths, domain); err != nil {
 			return err
 		}
+		pl.deposit = deposits.For(p.Module, pl.upload, pl.bytes)
 		for _, d := range deps[p.Module] {
 			ds, err := probe.State(paths.Upload(d))
 			if err != nil {
@@ -358,6 +377,32 @@ func cmdPublish(e *Env, fs *flag.FlagSet, args []string) error {
 			return err
 		}
 		e.tracef("chain    republish: compared %d live package(s) in %s\n", len(targets), took(start))
+	}
+
+	// -repark sends a parked package again when the ceiling it was parked
+	// with is below what this run offers. Without it a too-low ceiling is
+	// permanent: the enable is refused on every approval, and the chain says
+	// so only to the approver. Only packages the pattern named, never a
+	// dependency, and never anything live.
+	if unused := deposits.unused(plans); len(unused) > 0 {
+		return fmt.Errorf("-max-deposit names %s, which this run does not publish", strings.Join(unused, ", "))
+	}
+	if flagBool(fs, "repark") {
+		for i := range plans {
+			pl := &plans[i]
+			if pl.state != StateParked || pl.dep {
+				continue
+			}
+			m, ok, err := packageMetaOf(chain, pl.upload)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				pl.reparkWhy = "this chain does not serve vm/qpkgmeta_json, so the parked ceiling cannot be read"
+				continue
+			}
+			pl.repark, pl.reparkWhy = reparkDecision(m, creator, pl.depositCeiling())
+		}
 	}
 
 	// -skip-blocked turns a blocked package from a reason to refuse the whole
@@ -565,7 +610,7 @@ func cmdPublish(e *Env, fs *flag.FlagSet, args []string) error {
 				{"-pkgpath", pl.upload},
 				{"-gas-wanted", strconv.FormatInt(gas, 10)},
 				{"-gas-fee", FeeFor(gas)},
-				{"-max-deposit", strconv.FormatInt(DepositFor(pl.bytes), 10) + "ugnot"},
+				{"-max-deposit", strconv.FormatInt(pl.depositCeiling(), 10) + "ugnot"},
 				{"-broadcast"},
 				{"-chainid", chain.ID},
 				{"-remote", chain.RPC},
@@ -1095,7 +1140,7 @@ func (pl *plan) prepareUpload(root string, r *sourceResolver, pin *Source, pm *p
 // reads it, sent to the path it actually goes to, with every file gnopm edited
 // on the way out swapped in.
 func (pl *plan) message(root, creator string) (AddPackageMsg, error) {
-	msg, err := AddPackageFor(root+"/"+pl.pkg.Dir, pl.upload, creator, DepositFor(pl.bytes))
+	msg, err := AddPackageFor(root+"/"+pl.pkg.Dir, pl.upload, creator, pl.depositCeiling())
 	if err != nil {
 		return AddPackageMsg{}, err
 	}
