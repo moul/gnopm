@@ -76,9 +76,16 @@ func reportPlans(e *Env, plans []plan, domain string, txOf map[string]int, txCou
 		case pl.state == StateAbsent:
 			todo++
 			l.glyph, l.color = glyphNew, ansiGreen
+		case pl.repark:
+			todo++
+			l.glyph, l.color = glyphNew, ansiGreen
+			l.tags = append(l.tags, "re-park: "+pl.reparkWhy)
 		case pl.state == StateParked:
 			l.glyph, l.color = glyphParked, ansiYellow
 			l.tags = append(l.tags, "parked, waiting on an approver")
+			if pl.reparkWhy != "" {
+				l.tags = append(l.tags, "not re-parked: "+pl.reparkWhy)
+			}
 		case pl.skipped != "":
 			l.color = ansiDim
 			l.tags = append(l.tags, "not republished: "+pl.skipped)

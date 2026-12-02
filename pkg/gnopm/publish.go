@@ -270,15 +270,41 @@ func feeUgnot(gasWanted int64) int64 {
 // GNOT. Omitting the flag is not opting out, it falls back to the chain's
 // vm:p:default_deposit (100 GNOT of ceiling per message on gno.land). Unlike
 // the gas fee this one is refundable and only the measured delta is locked, so
-// headroom costs nothing.
-func DepositFor(bytes int) int64 {
+// headroom costs nothing: processStorageDeposit (gno.land/pkg/sdk/vm, v1.8.1)
+// compares the ceiling against requiredDeposit and locks requiredDeposit, never
+// the ceiling.
+//
+// A realm gets a much larger ceiling than a pure package, because its init()
+// writes state that the source size says nothing about. Measured on onyx-1
+// (gno v1.8.1-rc.1): gno.land/r/<addr>/releases/v0 uploads about 24 KB of
+// source and its init() leaves 148 421 bytes, six times that, needing
+// 14 842 100ugnot. The old 4x rule offered 10 GNOT, the enable was refused
+// ("not enough deposit to cover the storage usage"), and under the inert
+// policy that refusal is permanent: the ceiling is stamped at submit and read
+// back at enable. So a realm gets 20x its source lock with a 50 GNOT floor:
+// releases/v0 would have had three times what it used, and the floor stays
+// half the chain's own default, which is what anyone omitting the flag already
+// signs up for. A realm that needs more says so with -max-deposit.
+func DepositFor(path string, bytes int) int64 {
 	const gnot = 1_000_000
 	src := int64(bytes) * storagePerByte
-	ceiling := (src*4/gnot + 1) * gnot
-	if ceiling < 5*gnot {
-		ceiling = 5 * gnot
+	mult, floor := int64(4), int64(5*gnot)
+	if isRealmPath(path) {
+		mult, floor = 20, 50*gnot
+	}
+	ceiling := (src*mult/gnot + 1) * gnot
+	if ceiling < floor {
+		ceiling = floor
 	}
 	return ceiling
+}
+
+// isRealmPath reports whether a module path is a realm, whose init() can write
+// state, rather than a pure package. The second segment decides it on every
+// gno.land chain: gno.land/r/... is a realm, gno.land/p/... is not.
+func isRealmPath(path string) bool {
+	parts := strings.SplitN(path, "/", 3)
+	return len(parts) >= 2 && parts[1] == "r"
 }
 
 // Imports returns the module paths a package's non-test files import, with the

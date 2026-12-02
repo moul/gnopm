@@ -227,14 +227,14 @@ func TestGasForClampsToABlock(t *testing.T) {
 // headroom is free, but it must cover the source lock.
 func TestDepositForCoversTheSourceLock(t *testing.T) {
 	const bytes = 29_546
-	got := DepositFor(bytes)
+	got := DepositFor("gno.land/p/moul/x", bytes)
 	if lock := int64(bytes) * storagePerByte; got <= lock {
 		t.Errorf("DepositFor(%d) = %d, does not cover the %d lock", bytes, got, lock)
 	}
 	if got%1_000_000 != 0 {
 		t.Errorf("DepositFor = %d, want whole GNOT", got)
 	}
-	if min := DepositFor(1); min < 5_000_000 {
+	if min := DepositFor("gno.land/p/moul/x", 1); min < 5_000_000 {
 		t.Errorf("floor = %d, want at least 5 GNOT", min)
 	}
 }
